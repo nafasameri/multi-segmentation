@@ -1,0 +1,201 @@
+# Local IDRiD Lesion Segmentation Guide (Conda)
+
+This guide explains how to run `idrid_local.py` on your own computer using Conda. The program segments four lesion types at the same time: microaneurysms (MA), hemorrhages (HE), hard exudates (EX), and soft exudates (SE).
+
+## 1. Requirements
+
+- Windows, Linux, or macOS.
+- Conda or Miniconda installed.
+- Python 3.10 or 3.11 is recommended.
+- Internet access to install packages, download the dataset, and retrieve pretrained encoder weights.
+- About 1 GB of free disk space for the dataset, plus additional space for model checkpoints and predictions.
+- An NVIDIA GPU is optional. CPU execution is supported, but training on CPU can take a long time.
+
+## 2. Open a terminal in the project folder
+
+Open Anaconda Prompt or PowerShell, then change to the directory containing `idrid_local.py`. For example:
+
+```powershell
+cd D:\path\to\multi-segmentation
+dir
+```
+
+Confirm that `idrid_local.py` appears in the listing. Run the commands below from this project directory.
+
+## 3. Create and activate a Conda environment
+
+Create a dedicated environment:
+
+```bash
+conda create -n idrid-seg python=3.11 -y
+conda activate idrid-seg
+```
+
+The prompt should now begin with `(idrid-seg)`. If you already have a compatible Conda environment, activate it instead:
+
+```bash
+conda activate your-environment-name
+```
+
+## 4. Install PyTorch and dependencies
+
+### CPU installation
+
+For a CPU-only setup, install PyTorch and the remaining packages with:
+
+```bash
+python -m pip install --upgrade pip
+python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm
+```
+
+### NVIDIA GPU installation
+
+PyTorch's CUDA install command depends on your operating system, driver, and CUDA runtime. Open the [official PyTorch installation selector](https://pytorch.org/get-started/locally/), choose your platform and package manager, and run the generated Conda-environment command. Then install the remaining packages:
+
+```bash
+python -m pip install segmentation-models-pytorch==0.3.4 Pillow numpy tqdm
+```
+
+Check whether PyTorch can see your GPU:
+
+```bash
+python -c "import torch; print('PyTorch:', torch.__version__); print('CUDA available:', torch.cuda.is_available())"
+```
+
+If the output says `CUDA available: False`, the script will use the CPU automatically. To use the GPU, install the PyTorch build that matches your system using the official selector.
+
+## 5. Download the dataset
+
+Run:
+
+```bash
+python idrid_local.py download
+```
+
+The segmentation archive is approximately 584 MB. The script downloads it, verifies its checksum, and extracts it under `idrid_data`. You only need to download the dataset once. The `train` command also downloads it automatically when it is missing.
+
+If you already downloaded the original segmentation archive from IEEE DataPort, place it here:
+
+```text
+idrid_data/A. Segmentation.zip
+```
+
+The script checks the archive checksum before extracting it. Use the original pixel-level segmentation ZIP, not the grading or localization archive.
+
+## 6. Train the model
+
+Start training with the default settings:
+
+```bash
+python idrid_local.py train
+```
+
+The script splits the official 54-image training set into training and validation subsets, and keeps the official 27-image test set held out. The first run downloads ImageNet encoder weights. Training uses 30 epochs by default and may take hours or longer depending on your hardware. Keep the terminal open until training finishes.
+
+Outputs are written to `idrid_outputs`:
+
+- `best_model.pt`: checkpoint for the best validation result.
+- `history.json`: training loss and validation metrics for each epoch.
+- `test_metrics.json`: metrics on the held-out test images.
+
+### Common training options
+
+Set the number of epochs:
+
+```bash
+python idrid_local.py train --epochs 10
+```
+
+Reduce GPU memory use by reducing the batch size:
+
+```bash
+python idrid_local.py train --batch-size 1
+```
+
+For a short smoke run with smaller patches and fewer sampled patches per image (which can also affect model quality):
+
+```bash
+python idrid_local.py train --patch-size 256 --stride 192 --patches-per-image 8 --batch-size 1 --epochs 2
+```
+
+Force CPU execution:
+
+```bash
+python idrid_local.py train --device cpu
+```
+
+If the computer has no internet access, provide the dataset ZIP manually and add `--no-pretrained` to skip downloading ImageNet weights. Training from random initialization may require more training and can produce lower-quality results:
+
+```bash
+python idrid_local.py train --no-pretrained
+```
+
+## 7. Evaluate a trained model again
+
+After training, you can rerun evaluation on the official test split:
+
+```bash
+python idrid_local.py evaluate
+```
+
+The script reports Dice, IoU, and approximate AUPRC for each lesion class. AUPRC is estimated using a 256-bin histogram. Results are printed in the terminal and saved to `idrid_outputs/test_metrics.json`.
+
+## 8. Predict on a new fundus image
+
+Pass the image path to the `predict` command. On Windows, quote paths that contain spaces:
+
+```powershell
+python idrid_local.py predict "C:\Users\YourName\Pictures\fundus.jpg"
+```
+
+On Linux or macOS:
+
+```bash
+python idrid_local.py predict "/home/yourname/Pictures/fundus.jpg"
+```
+
+The trained checkpoint must exist at `idrid_outputs/best_model.pt`. Results are saved in a folder such as `idrid_outputs/prediction_fundus`:
+
+- `MA.png`, `HE.png`, `EX.png`, and `SE.png`: binary masks for each lesion class.
+- `overlay.png`: input image with predicted lesion pixels colored on top.
+- `probabilities.npy`: per-pixel probabilities for all four classes.
+
+Overlay colors are red for MA, orange for HE, green for EX, and blue for SE. The default mask threshold is 0.5. You can change it, for example:
+
+```bash
+python idrid_local.py predict "path/to/fundus.jpg" --threshold 0.35
+```
+
+## 9. Useful help commands
+
+Show the available commands and options:
+
+```bash
+python idrid_local.py --help
+python idrid_local.py train --help
+python idrid_local.py predict --help
+```
+
+You can choose custom dataset and output folders:
+
+```powershell
+python idrid_local.py train --data-dir "D:\datasets\idrid" --output-dir "D:\results\idrid"
+```
+
+## 10. Troubleshooting
+
+**`python` is not recognized:** Open Anaconda Prompt, activate the `idrid-seg` environment, and retry. Confirm activation with `conda info --envs`.
+
+**PyTorch cannot use CUDA:** Install the correct PyTorch build using the [official PyTorch selector](https://pytorch.org/get-started/locally/). You can continue with CPU using `--device cpu`.
+
+**GPU out-of-memory error:** Retry with `--batch-size 1`. If needed, also reduce patch size and stride, such as `--patch-size 256 --stride 192`. For prediction, `--batch-size 1` is supported too.
+
+**Download or checksum error:** Check the internet connection. If the ZIP is incomplete or damaged, remove `idrid_data/A. Segmentation.zip` and rerun `python idrid_local.py download`.
+
+**Unexpected image or mask count:** Make sure you downloaded the pixel-level segmentation archive. The expected contents include 54 training images, 27 test images, and masks for MA, HE, EX, and SE.
+
+**Checkpoint not found during evaluation or prediction:** Run `python idrid_local.py train` to completion first. Confirm that `idrid_outputs/best_model.pt` exists. If you saved it elsewhere, pass its path with `--checkpoint`.
+
+## Important note
+
+The original IDRiD segmentation set contains only 81 labeled fundus images. This project is intended for research and education; its outputs are not a medical diagnosis or treatment recommendation.
