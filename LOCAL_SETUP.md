@@ -1,6 +1,6 @@
 # Local IDRiD Lesion Segmentation Guide (Conda)
 
-This guide explains how to run `idrid_local.py` on your own computer using Conda. The program segments four lesion types at the same time: microaneurysms (MA), hemorrhages (HE), hard exudates (EX), and soft exudates (SE).
+This guide explains how to run `idrid_local.py` on your own computer using Conda. The program segments four lesion types and the optic disc (OD): microaneurysms (MA), hemorrhages (HE), hard exudates (EX), soft exudates (SE), and optic disc (OD).
 
 ## 1. Requirements
 
@@ -80,7 +80,7 @@ If you already downloaded the original segmentation archive from IEEE DataPort, 
 idrid_data/A. Segmentation.zip
 ```
 
-The script checks the archive checksum before extracting it. Use the original pixel-level segmentation ZIP, not the grading or localization archive.
+The script checks the archive checksum before extracting it. Use the original pixel-level segmentation ZIP, not the grading or localization archive. The segmentation archive includes binary optic disc (OD) masks for all 81 images.
 
 ## 6. Train the model
 
@@ -156,11 +156,11 @@ python idrid_local.py predict "/home/yourname/Pictures/fundus.jpg"
 
 The trained checkpoint must exist at `idrid_outputs/best_model.pt`. Results are saved in a folder such as `idrid_outputs/prediction_fundus`:
 
-- `MA.png`, `HE.png`, `EX.png`, and `SE.png`: binary masks for each lesion class.
+- `MA.png`, `HE.png`, `EX.png`, `SE.png`, and `OD.png`: binary masks for each lesion class and the optic disc.
 - `overlay.png`: input image with predicted lesion pixels colored on top.
-- `probabilities.npy`: per-pixel probabilities for all four classes.
+- `probabilities.npy`: per-pixel probabilities for all five classes, ordered MA, HE, EX, SE, OD.
 
-Overlay colors are red for MA, orange for HE, green for EX, and blue for SE. The default mask threshold is 0.5. You can change it, for example:
+Overlay colors are red for MA, orange for HE, green for EX, blue for SE, and magenta for OD. The default mask threshold is 0.5. You can change it, for example:
 
 ```bash
 python idrid_local.py predict "path/to/fundus.jpg" --threshold 0.35
@@ -192,7 +192,7 @@ python idrid_local.py train --data-dir "D:\datasets\idrid" --output-dir "D:\resu
 
 **Download or checksum error:** Check the internet connection. If the ZIP is incomplete or damaged, remove `idrid_data/A. Segmentation.zip` and rerun `python idrid_local.py download`.
 
-**Unexpected image or mask count:** Make sure you downloaded the pixel-level segmentation archive. The expected contents include 54 training images, 27 test images, and masks for MA, HE, EX, and SE.
+**Unexpected image or mask count:** Make sure you downloaded the pixel-level segmentation archive. The expected contents include 54 training images, 27 test images, masks for MA, HE, EX, and OD on all 81 images, and SE masks on 40 images.
 
 **Checkpoint not found during evaluation or prediction:** Run `python idrid_local.py train` to completion first. Confirm that `idrid_outputs/best_model.pt` exists. If you saved it elsewhere, pass its path with `--checkpoint`.
 

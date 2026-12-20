@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train and run four-class IDRiD lesion segmentation on a local computer.
+"""Train and run five-class IDRiD lesion and optic-disc segmentation locally.
 
 Install dependencies with:
     python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm
@@ -44,9 +44,9 @@ except ImportError as exc:
 
 ImageFile.LOAD_TRUNCATED_IMAGES = False
 
-CLASSES = ("MA", "HE", "EX", "SE")
+CLASSES = ("MA", "HE", "EX", "SE", "OD")
 COLORS = np.array(
-    [[255, 0, 0], [255, 180, 0], [0, 255, 0], [0, 150, 255]], dtype=np.uint8
+    [[255, 0, 0], [255, 180, 0], [0, 255, 0], [0, 150, 255], [255, 0, 255]], dtype=np.uint8
 )
 URL = "https://zenodo.org/records/17219542/files/A.%20Segmentation.zip?download=1"
 EXPECTED_MD5 = "bdf5cd10b8b14d62e1178dda245cff60"
@@ -158,7 +158,7 @@ def index_dataset(root: Path) -> dict[str, list[dict[str, Any]]]:
             f"{len(records['train'])} and {len(records['test'])}. "
             "Check that you supplied the pixel-level segmentation archive."
         )
-    expected_masks = {"MA": 81, "HE": 80, "EX": 81, "SE": 40}
+    expected_masks = {"MA": 81, "HE": 80, "EX": 81, "SE": 40, "OD": 81}
     if counts != expected_masks:
         raise ValueError(f"Unexpected mask counts {counts}; expected {expected_masks}.")
     print(f"Indexed 54 training and 27 test images. Mask files: {counts}")
@@ -553,7 +553,7 @@ def evaluate_command(args: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Train and run IDRiD segmentation for MA, HE, EX, and SE on a local computer."
+        description="Train and run IDRiD segmentation for MA, HE, EX, SE, and optic disc (OD)."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
