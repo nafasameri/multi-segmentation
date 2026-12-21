@@ -45,7 +45,7 @@ For a CPU-only setup, install PyTorch and the remaining packages with:
 
 ```bash
 python -m pip install --upgrade pip
-python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm
+python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm matplotlib
 ```
 
 ### NVIDIA GPU installation
@@ -53,7 +53,7 @@ python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm
 PyTorch's CUDA install command depends on your operating system, driver, and CUDA runtime. Open the [official PyTorch installation selector](https://pytorch.org/get-started/locally/), choose your platform and package manager, and run the generated Conda-environment command. Then install the remaining packages:
 
 ```bash
-python -m pip install segmentation-models-pytorch==0.3.4 Pillow numpy tqdm
+python -m pip install segmentation-models-pytorch==0.3.4 Pillow numpy tqdm matplotlib
 ```
 
 Check whether PyTorch can see your GPU:
@@ -107,6 +107,9 @@ Compare runs in `idrid_outputs/runs/index.json` (refreshed at start and finish).
 - `best_model.pt`: checkpoint for the best validation result.
 - `history.json`: training loss and validation metrics for each epoch.
 - `test_metrics.json`: metrics on the held-out test images.
+- `plots/`: PNG and SVG training curves refreshed each epoch. `validation/` shows the latest epoch; `test/` shows the best checkpoint. Both include per-class scores, pixel confusion matrices, probability maps for the first image, ROC, precision–recall, calibration, score distributions and threshold sweeps. Curves use 256 bins; tune thresholds on validation only. Re-evaluations have separate plots next to their metrics. Predictions include probability maps.
+
+Keep `run_plots.py` beside `idrid_local.py`. Colab embeds the same code for standalone execution.
 
 ### Common training options
 

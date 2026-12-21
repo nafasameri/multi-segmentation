@@ -10,6 +10,7 @@
   "best_validation_mean_dice": 0.6274,
   "classes": ["MA", "HE", "EX", "SE", "OD"],
   "artifacts": {
+    "plot_directory": "plots/",
     "metrics": "training_metrics.csv",
     "report": "گزارش_آموزش.md",
     "plots": ["loss_dice.svg", "class_dice.svg"]

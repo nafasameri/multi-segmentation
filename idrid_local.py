@@ -2,7 +2,7 @@
 """Train and run five-class IDRiD lesion and optic-disc segmentation locally.
 
 Install dependencies with:
-    python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm
+    python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm matplotlib
 
 Examples:
     python idrid_local.py download
@@ -29,6 +29,7 @@ from typing import Any
 from uuid import uuid4
 
 try:
+    from run_plots import evaluation_charts, prediction_chart, training_charts
     import numpy as np
     import torch
     import torch.nn.functional as F
@@ -40,7 +41,7 @@ try:
 except ImportError as exc:
     raise SystemExit(
         "A required package is missing. Install dependencies with:\n"
-        "  python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm\n"
+        "  python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm matplotlib\n"
         "For an NVIDIA GPU, install the PyTorch build that matches your CUDA version "
         "from https://pytorch.org/get-started/locally/"
     ) from exc
@@ -381,13 +382,21 @@ def evaluate(
     stride: int,
     batch_size: int,
     threshold: float,
+    charts: Path | None = None,
+    split: str = "Test",
 ) -> dict[str, dict[str, float]]:
     metrics = Metrics()
     for record in tqdm(records, desc="Evaluating"):
         image, mask = read_record(record)
         probabilities = predict_image(model, image, device, patch, stride, batch_size)
         metrics.update(probabilities, mask, threshold)
-    return metrics.result()
+        if charts is not None and record is records[0]:
+            prediction_chart(charts, image, probabilities, CLASSES, threshold, mask)
+    results = metrics.result()
+    if charts is not None:
+        evaluation_charts(charts, results, metrics.positive, metrics.negative, metrics.tp,
+                          metrics.fp, metrics.fn, threshold, split)
+    return results
 
 
 def load_checkpoint(path: Path, device: torch.device) -> tuple[nn.Module, dict[str, Any]]:
@@ -514,6 +523,7 @@ def train(args: argparse.Namespace) -> None:
             "seed": args.seed,
         },
         "artifacts": {
+            "plots": "plots/",
             "checkpoint": "best_model.pt",
             "history": "history.json",
             "metrics": "training_metrics.csv",
@@ -562,6 +572,8 @@ def _train_epochs(
             args.stride,
             args.batch_size,
             args.threshold,
+            run_dir / "plots" / "validation",
+            "Validation",
         )
         mean_dice = float(np.nanmean([validation[c]["dice"] for c in CLASSES]))
         row = {
@@ -589,6 +601,7 @@ def _train_epochs(
         _append_metrics(run_dir / "training_metrics.csv", epoch, row["train_loss"], mean_dice, validation)
         metadata["epochs_recorded"] = epoch
         _write_json(run_dir / "run_metadata.json", metadata)
+        training_charts(run_dir / "plots", history, CLASSES)
 
     model, checkpoint = load_checkpoint(checkpoint_path, device)
     test_results = evaluate(
@@ -599,6 +612,7 @@ def _train_epochs(
         args.stride,
         args.batch_size,
         args.threshold,
+        run_dir / "plots" / "test",
     )
     _write_json(run_dir / "test_metrics.json", test_results)
     metadata.update(
@@ -641,6 +655,7 @@ def predict(args: argparse.Namespace) -> None:
         Image.fromarray((masks[channel] * 255).astype(np.uint8)).save(destination / f"{lesion}.png")
     Image.fromarray(blend_overlay(image, masks)).save(destination / "overlay.png")
     np.save(destination / "probabilities.npy", probabilities)
+    prediction_chart(destination / "plots", image, probabilities, CLASSES, args.threshold)
     print(f"Prediction saved to: {destination}")
 
 
@@ -654,6 +669,8 @@ def evaluate_command(args: argparse.Namespace) -> None:
     test_records = index_dataset(root)["test"]
     checkpoint_path = args.checkpoint or _latest_checkpoint(args.output_dir)
     model, checkpoint = load_checkpoint(checkpoint_path, device)
+    destination = args.output_dir / "evaluations" / checkpoint_path.resolve().parent.name
+    target = destination / f"threshold-{args.threshold}-{uuid4().hex[:8]}.json"
     result = evaluate(
         model,
         test_records,
@@ -662,10 +679,9 @@ def evaluate_command(args: argparse.Namespace) -> None:
         int(checkpoint["stride"]),
         args.batch_size,
         args.threshold,
+        target.with_suffix("") / "plots",
     )
-    destination = args.output_dir / "evaluations" / checkpoint_path.resolve().parent.name
     destination.mkdir(parents=True, exist_ok=True)
-    target = destination / f"threshold-{args.threshold}-{uuid4().hex[:8]}.json"
     _write_json(target, result)
     print(json.dumps(result, indent=2))
     print(f"Metrics saved to: {target}")
