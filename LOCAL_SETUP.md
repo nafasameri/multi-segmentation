@@ -92,7 +92,17 @@ python idrid_local.py train
 
 The script splits the official 54-image training set into training and validation subsets, and keeps the official 27-image test set held out. The first run downloads ImageNet encoder weights. Training uses 30 epochs by default and may take hours or longer depending on your hardware. Keep the terminal open until training finishes.
 
-Outputs are written to `idrid_outputs`:
+Each local training run gets a unique `idrid_outputs/runs/<UTC timestamp>-<optional label>-<unique suffix>/` folder. Reusing a label never replaces an earlier run. For example:
+
+```bash
+python idrid_local.py train --run-name baseline
+python idrid_local.py train --run-name lr-00005 --learning-rate 0.00005
+```
+
+Compare runs in `idrid_outputs/runs/index.json` (refreshed at start and finish). The [archived baseline](idrid_outputs/runs/001-baseline/گزارش_آموزش.md) has only 62 logged epochs and no checkpoint. Its reported Dice may use a different aggregation. New runs produce:
+
+- `run_metadata.json`: settings, split counts, progress, status and best validation score.
+- `training_metrics.csv`: loss, mean validation Dice and per-class Dice/IoU after each epoch.
 
 - `best_model.pt`: checkpoint for the best validation result.
 - `history.json`: training loss and validation metrics for each epoch.
@@ -132,13 +142,13 @@ python idrid_local.py train --no-pretrained
 
 ## 7. Evaluate a trained model again
 
-After training, you can rerun evaluation on the official test split:
+`evaluate` and `predict` select the newest completed run with a checkpoint under `--output-dir` (default `idrid_outputs`), falling back to the legacy `best_model.pt` there. Select another model with `--checkpoint "idrid_outputs/runs/<run-id>/best_model.pt"`. To rerun evaluation:
 
 ```bash
 python idrid_local.py evaluate
 ```
 
-The script reports Dice, IoU, and approximate AUPRC for each lesion class. AUPRC is estimated using a 256-bin histogram. Results are printed in the terminal and saved to `idrid_outputs/test_metrics.json`.
+The script reports Dice, IoU, and approximate AUPRC for each lesion class. AUPRC is estimated using a 256-bin histogram. Re-evaluations go to `idrid_outputs/evaluations/<run-id>/` without changing the original test metrics.
 
 ## 8. Predict on a new fundus image
 
@@ -154,7 +164,7 @@ On Linux or macOS:
 python idrid_local.py predict "/home/yourname/Pictures/fundus.jpg"
 ```
 
-The trained checkpoint must exist at `idrid_outputs/best_model.pt`. Results are saved in a folder such as `idrid_outputs/prediction_fundus`:
+Results are saved in a folder such as `idrid_outputs/predictions/<run-id>/fundus`:
 
 - `MA.png`, `HE.png`, `EX.png`, `SE.png`, and `OD.png`: binary masks for each lesion class and the optic disc.
 - `overlay.png`: input image with predicted lesion pixels colored on top.
@@ -194,7 +204,7 @@ python idrid_local.py train --data-dir "D:\datasets\idrid" --output-dir "D:\resu
 
 **Unexpected image or mask count:** Make sure you downloaded the pixel-level segmentation archive. The expected contents include 54 training images, 27 test images, masks for MA, HE, EX, and OD on all 81 images, and SE masks on 40 images.
 
-**Checkpoint not found during evaluation or prediction:** Run `python idrid_local.py train` to completion first. Confirm that `idrid_outputs/best_model.pt` exists. If you saved it elsewhere, pass its path with `--checkpoint`.
+**Checkpoint not found during evaluation or prediction:** Confirm that `idrid_outputs/runs/<run-id>/best_model.pt` exists or pass its path with `--checkpoint`.
 
 ## Important note
 

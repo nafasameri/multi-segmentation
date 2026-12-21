@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="560" viewBox="0 0 1000 560">
+<rect width="100%" height="100%" fill="white"/>
+<text x="500" y="38" text-anchor="middle" font-family="Arial" font-size="23" font-weight="bold">Training loss and mean validation Dice</text>
+<line x1="82" y1="480" x2="972" y2="480" stroke="#e5e7eb"/>
+<text x="70" y="485" text-anchor="end" font-family="Arial" font-size="13" fill="#374151">0.0</text>
+<line x1="82" y1="399.2" x2="972" y2="399.2" stroke="#e5e7eb"/>
+<text x="70" y="404.2" text-anchor="end" font-family="Arial" font-size="13" fill="#374151">0.3</text>
+<line x1="82" y1="318.4" x2="972" y2="318.4" stroke="#e5e7eb"/>
+<text x="70" y="323.4" text-anchor="end" font-family="Arial" font-size="13" fill="#374151">0.6</text>
+<line x1="82" y1="237.6" x2="972" y2="237.6" stroke="#e5e7eb"/>
+<text x="70" y="242.6" text-anchor="end" font-family="Arial" font-size="13" fill="#374151">0.9</text>
+<line x1="82" y1="156.8" x2="972" y2="156.8" stroke="#e5e7eb"/>
+<text x="70" y="161.8" text-anchor="end" font-family="Arial" font-size="13" fill="#374151">1.2</text>
+<line x1="82" y1="76" x2="972" y2="76" stroke="#e5e7eb"/>
+<text x="70" y="81" text-anchor="end" font-family="Arial" font-size="13" fill="#374151">1.5</text>
+<line x1="82" y1="76" x2="82" y2="480" stroke="#374151"/>
+<line x1="82" y1="480" x2="972" y2="480" stroke="#374151"/>
+<text x="500" y="535" text-anchor="middle" font-family="Arial" font-size="15">Epoch</text>
+<text x="82" y="505" text-anchor="middle" font-family="Arial" font-size="12" fill="#374151">1</text>
+<text x="213.31147540983605" y="505" text-anchor="middle" font-family="Arial" font-size="12" fill="#374151">10</text>
+<text x="359.2131147540984" y="505" text-anchor="middle" font-family="Arial" font-size="12" fill="#374151">20</text>
+<text x="505.1147540983606" y="505" text-anchor="middle" font-family="Arial" font-size="12" fill="#374151">30</text>
+<text x="651.016393442623" y="505" text-anchor="middle" font-family="Arial" font-size="12" fill="#374151">40</text>
+<text x="796.9180327868853" y="505" text-anchor="middle" font-family="Arial" font-size="12" fill="#374151">50</text>
+<text x="942.8196721311475" y="505" text-anchor="middle" font-family="Arial" font-size="12" fill="#374151">60</text>
+<text x="972" y="505" text-anchor="middle" font-family="Arial" font-size="12" fill="#374151">62</text>
+<polyline points="82.0,96.8 96.6,194.4 111.2,225.3 125.8,254.5 140.4,276.4 155.0,283.1 169.5,293.1 184.1,300.9 198.7,304.4 213.3,308.6 227.9,310.9 242.5,311.2 257.1,316.2 271.7,315.2 286.3,317.3 300.9,318.4 315.4,317.9 330.0,322.7 344.6,318.2 359.2,318.7 373.8,326.2 388.4,327.1 403.0,336.2 417.6,340.1 432.2,317.5 446.8,289.0 461.3,295.0 475.9,317.5 490.5,331.4 505.1,340.0 519.7,343.1 534.3,340.4 548.9,338.8 563.5,345.1 578.1,343.5 592.7,356.9 607.2,344.6 621.8,355.8 636.4,359.5 651.0,360.3 665.6,360.9 680.2,350.9 694.8,353.4 709.4,363.3 724.0,360.3 738.6,356.6 753.1,354.9 767.7,366.3 782.3,368.4 796.9,364.0 811.5,369.9 826.1,362.5 840.7,355.6 855.3,364.1 869.9,367.8 884.5,366.5 899.0,361.4 913.6,362.6 928.2,368.3 942.8,369.5 957.4,358.4 972.0,360.6" fill="none" stroke="#2563eb" stroke-width="2.5" stroke-linejoin="round"/>
+<line x1="82" y1="508" x2="106" y2="508" stroke="#2563eb" stroke-width="3"/>
+<text x="112" y="513" font-family="Arial" font-size="13">Train loss</text>
+<polyline points="82.0,433.8 96.6,418.8 111.2,383.9 125.8,379.1 140.4,369.3 155.0,344.1 169.5,332.6 184.1,360.5 198.7,329.8 213.3,318.2 227.9,317.5 242.5,339.0 257.1,321.0 271.7,323.3 286.3,316.5 300.9,325.8 315.4,325.3 330.0,311.7 344.6,313.3 359.2,311.0 373.8,316.6 388.4,362.0 403.0,346.9 417.6,387.4 432.2,375.3 446.8,410.8 461.3,383.9 475.9,376.4 490.5,339.8 505.1,354.0 519.7,372.7 534.3,346.8 548.9,352.3 563.5,358.1 578.1,355.0 592.7,355.6 607.2,366.3 621.8,353.2 636.4,351.8 651.0,355.8 665.6,353.8 680.2,356.3 694.8,352.3 709.4,348.5 724.0,351.6 738.6,351.2 753.1,348.1 767.7,352.3 782.3,345.1 796.9,345.7 811.5,342.0 826.1,345.4 840.7,344.5 855.3,343.4 869.9,349.9 884.5,343.3 899.0,343.7 913.6,355.5 928.2,339.6 942.8,347.8 957.4,341.1 972.0,350.4" fill="none" stroke="#ea580c" stroke-width="2.5" stroke-linejoin="round"/>
+<line x1="247" y1="508" x2="271" y2="508" stroke="#ea580c" stroke-width="3"/>
+<text x="277" y="513" font-family="Arial" font-size="13">Mean validation Dice</text>
+</svg>

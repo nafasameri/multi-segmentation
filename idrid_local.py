@@ -14,6 +14,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import random
@@ -22,8 +23,10 @@ import sys
 import urllib.request
 import zipfile
 from collections import OrderedDict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 try:
     import numpy as np
@@ -398,6 +401,62 @@ def load_checkpoint(path: Path, device: torch.device) -> tuple[nn.Module, dict[s
     return model, checkpoint
 
 
+def _write_json(path: Path, value: Any) -> None:
+    """Write JSON atomically so an interrupted run does not corrupt its metadata."""
+    temporary = path.with_suffix(f".{uuid4().hex}.tmp")
+    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _run_id(run_name: str | None) -> str:
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    suffix = f"-{run_name.strip()}" if run_name and run_name.strip() else ""
+    safe_suffix = "".join(character if character.isalnum() or character in "-_" else "-" for character in suffix)
+    return f"{timestamp}{safe_suffix}-{uuid4().hex[:8]}"
+
+
+def _index_path(output_dir: Path) -> Path:
+    return output_dir / "runs" / "index.json"
+
+
+def _update_run_index(output_dir: Path) -> None:
+    index_path = _index_path(output_dir)
+    runs = []
+    fields = ("run_id", "run_name", "created_at", "status", "epochs_recorded", "best_epoch", "best_validation_mean_dice")
+    for path in index_path.parent.glob("*/run_metadata.json"):
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+        entry = {key: metadata.get(key) for key in fields}
+        entry["path"] = path.parent.relative_to(output_dir).as_posix()
+        runs.append(entry)
+    runs.sort(key=lambda run: run["created_at"] or "", reverse=True)
+    _write_json(index_path, {"schema_version": 1, "runs": runs})
+
+
+def _latest_checkpoint(output_dir: Path) -> Path:
+    index_path = _index_path(output_dir)
+    if not index_path.exists():
+        return output_dir / "best_model.pt"
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    for run in index.get("runs", []):
+        if run.get("status") == "completed":
+            candidate = output_dir / run["path"] / "best_model.pt"
+            if candidate.exists():
+                return candidate
+    return output_dir / "best_model.pt"
+
+
+def _append_metrics(path: Path, epoch: int, loss: float, mean: float, validation: dict) -> None:
+    row = {"epoch": epoch, "loss": loss, "mean_val_dice": mean}
+    for name in CLASSES:
+        for metric in ("dice", "iou"):
+            row[f"{name}_{metric}"] = validation[name][metric]
+    with path.open("a", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(row))
+        if epoch == 1:
+            writer.writeheader()
+        writer.writerow(row)
+
+
 def train(args: argparse.Namespace) -> None:
     root = args.data_dir
     extracted = root / "extracted"
@@ -435,7 +494,52 @@ def train(args: argparse.Namespace) -> None:
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
     output_dir = args.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
-    checkpoint_path = output_dir / "best_model.pt"
+    run_id = _run_id(args.run_name)
+    run_dir = output_dir / "runs" / run_id
+    run_dir.mkdir(parents=True, exist_ok=False)
+    metadata = {
+        "schema_version": 1,
+        "run_id": run_id,
+        "run_name": args.run_name,
+        "epochs_recorded": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "status": "running",
+        "classes": list(CLASSES),
+        "arguments": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items() if key != "func"},
+        "dataset": {
+            "train_images": len(training_records),
+            "validation_images": len(validation_records),
+            "test_images": len(test_records),
+            "validation_fraction": args.validation_fraction,
+            "seed": args.seed,
+        },
+        "artifacts": {
+            "checkpoint": "best_model.pt",
+            "history": "history.json",
+            "metrics": "training_metrics.csv",
+            "test_metrics": "test_metrics.json",
+            "metadata": "run_metadata.json",
+        },
+    }
+    _write_json(run_dir / "run_metadata.json", metadata)
+    _update_run_index(output_dir)
+    print(f"Training run: {run_dir}")
+    try:
+        _train_epochs(args, model, optimizer, loader, device, validation_records, test_records, run_dir, metadata)
+    except BaseException as exc:
+        metadata["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
+        raise
+    finally:
+        _write_json(run_dir / "run_metadata.json", metadata)
+        _update_run_index(output_dir)
+
+
+def _train_epochs(
+    args: argparse.Namespace, model: nn.Module, optimizer: torch.optim.Optimizer,
+    loader: DataLoader, device: torch.device, validation_records: list, test_records: list,
+    run_dir: Path, metadata: dict[str, Any],
+) -> None:
+    checkpoint_path = run_dir / "best_model.pt"
     history: list[dict[str, Any]] = []
     best_score = -1.0
 
@@ -462,13 +566,14 @@ def train(args: argparse.Namespace) -> None:
         mean_dice = float(np.nanmean([validation[c]["dice"] for c in CLASSES]))
         row = {
             "epoch": epoch,
-            "train_loss": total_loss / len(training_data),
+            "train_loss": total_loss / len(loader.dataset),
             "validation": validation,
         }
         history.append(row)
         print(f"Epoch {epoch}: loss={row['train_loss']:.4f}, validation mean Dice={mean_dice:.4f}")
         if np.isfinite(mean_dice) and mean_dice > best_score:
             best_score = mean_dice
+            metadata.update(best_epoch=epoch, best_validation_mean_dice=best_score)
             torch.save(
                 {
                     "model": model.state_dict(),
@@ -480,7 +585,10 @@ def train(args: argparse.Namespace) -> None:
                 },
                 checkpoint_path,
             )
-        (output_dir / "history.json").write_text(json.dumps(history, indent=2), encoding="utf-8")
+        _write_json(run_dir / "history.json", history)
+        _append_metrics(run_dir / "training_metrics.csv", epoch, row["train_loss"], mean_dice, validation)
+        metadata["epochs_recorded"] = epoch
+        _write_json(run_dir / "run_metadata.json", metadata)
 
     model, checkpoint = load_checkpoint(checkpoint_path, device)
     test_results = evaluate(
@@ -492,8 +600,16 @@ def train(args: argparse.Namespace) -> None:
         args.batch_size,
         args.threshold,
     )
-    (output_dir / "test_metrics.json").write_text(json.dumps(test_results, indent=2), encoding="utf-8")
+    _write_json(run_dir / "test_metrics.json", test_results)
+    metadata.update(
+        {
+            "status": "completed",
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "test_metrics": test_results,
+        }
+    )
     print(f"Best checkpoint: {checkpoint_path} (epoch {checkpoint['epoch']})")
+    print(f"Training run saved to: {run_dir}")
     print("Held-out test metrics:")
     print(json.dumps(test_results, indent=2))
 
@@ -510,14 +626,16 @@ def predict(args: argparse.Namespace) -> None:
     if args.device.startswith("cuda") and not torch.cuda.is_available():
         raise RuntimeError("CUDA was requested but PyTorch cannot access a CUDA GPU.")
     device = torch.device("cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device))
-    model, checkpoint = load_checkpoint(args.checkpoint, device)
+    checkpoint_path = args.checkpoint or _latest_checkpoint(args.output_dir)
+    model, checkpoint = load_checkpoint(checkpoint_path, device)
     image_path = args.image
     image = np.asarray(Image.open(image_path).convert("RGB"), dtype=np.uint8)
     patch = args.patch_size or int(checkpoint["patch_size"])
     stride = args.stride or int(checkpoint["stride"])
     probabilities = predict_image(model, image, device, patch, stride, args.batch_size)
     masks = probabilities >= args.threshold
-    destination = args.output_dir / f"prediction_{image_path.stem}"
+    run_id = checkpoint_path.resolve().parent.name
+    destination = args.output_dir / "predictions" / run_id / image_path.stem
     destination.mkdir(parents=True, exist_ok=True)
     for channel, lesion in enumerate(CLASSES):
         Image.fromarray((masks[channel] * 255).astype(np.uint8)).save(destination / f"{lesion}.png")
@@ -534,7 +652,8 @@ def evaluate_command(args: argparse.Namespace) -> None:
     if not root.exists():
         root = download_dataset(args.data_dir)
     test_records = index_dataset(root)["test"]
-    model, checkpoint = load_checkpoint(args.checkpoint, device)
+    checkpoint_path = args.checkpoint or _latest_checkpoint(args.output_dir)
+    model, checkpoint = load_checkpoint(checkpoint_path, device)
     result = evaluate(
         model,
         test_records,
@@ -544,9 +663,10 @@ def evaluate_command(args: argparse.Namespace) -> None:
         args.batch_size,
         args.threshold,
     )
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    target = args.output_dir / "test_metrics.json"
-    target.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    destination = args.output_dir / "evaluations" / checkpoint_path.resolve().parent.name
+    destination.mkdir(parents=True, exist_ok=True)
+    target = destination / f"threshold-{args.threshold}-{uuid4().hex[:8]}.json"
+    _write_json(target, result)
     print(json.dumps(result, indent=2))
     print(f"Metrics saved to: {target}")
 
@@ -565,6 +685,7 @@ def build_parser() -> argparse.ArgumentParser:
     train_parser.add_argument("--data-dir", type=Path, default=Path("idrid_data"))
     train_parser.add_argument("--output-dir", type=Path, default=Path("idrid_outputs"))
     train_parser.add_argument("--epochs", type=int, default=30)
+    train_parser.add_argument("--run-name", help="Optional experiment label, e.g. baseline")
     train_parser.add_argument("--patch-size", type=int, default=512)
     train_parser.add_argument("--stride", type=int, default=384)
     train_parser.add_argument("--patches-per-image", type=int, default=32)
@@ -581,7 +702,7 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate_parser = subparsers.add_parser("evaluate", help="Evaluate a saved model on the official test split.")
     evaluate_parser.add_argument("--data-dir", type=Path, default=Path("idrid_data"))
     evaluate_parser.add_argument("--output-dir", type=Path, default=Path("idrid_outputs"))
-    evaluate_parser.add_argument("--checkpoint", type=Path, default=Path("idrid_outputs/best_model.pt"))
+    evaluate_parser.add_argument("--checkpoint", type=Path, help="Checkpoint to evaluate; defaults to the latest training run.")
     evaluate_parser.add_argument("--batch-size", type=int, default=4)
     evaluate_parser.add_argument("--threshold", type=float, default=0.5)
     evaluate_parser.add_argument("--device", default="auto")
@@ -590,7 +711,7 @@ def build_parser() -> argparse.ArgumentParser:
     predict_parser = subparsers.add_parser("predict", help="Predict lesion masks for one fundus image.")
     predict_parser.add_argument("image", type=Path)
     predict_parser.add_argument("--output-dir", type=Path, default=Path("idrid_outputs"))
-    predict_parser.add_argument("--checkpoint", type=Path, default=Path("idrid_outputs/best_model.pt"))
+    predict_parser.add_argument("--checkpoint", type=Path, help="Checkpoint to use; defaults to the latest training run.")
     predict_parser.add_argument("--batch-size", type=int, default=4)
     predict_parser.add_argument("--patch-size", type=int, help="Defaults to the value saved in the checkpoint.")
     predict_parser.add_argument("--stride", type=int, help="Defaults to the value saved in the checkpoint.")

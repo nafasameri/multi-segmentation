@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "run_id": "001-baseline",
+  "run_name": "baseline",
+  "created_at": null,
+  "status": "partial_log",
+  "arguments": {"epochs": 100},
+  "epochs_recorded": 62,
+  "best_epoch": 20,
+  "best_validation_mean_dice": 0.6274,
+  "classes": ["MA", "HE", "EX", "SE", "OD"],
+  "artifacts": {
+    "metrics": "training_metrics.csv",
+    "report": "گزارش_آموزش.md",
+    "plots": ["loss_dice.svg", "class_dice.svg"]
+  }
+}
