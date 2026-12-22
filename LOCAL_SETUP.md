@@ -111,6 +111,21 @@ Compare runs in `idrid_outputs/runs/index.json` (refreshed at start and finish).
 
 Keep `run_plots.py` beside `idrid_local.py`. Colab embeds the same code for standalone execution.
 
+### Optional MLflow tracking
+
+Run these commands from the same project directory in the activated environment:
+
+```powershell
+python -m pip install "mlflow>=3.7,<4"
+python idrid_local.py train --run-name baseline
+python idrid_local.py evaluate --threshold 0.4
+mlflow ui --host 127.0.0.1 --port 5000
+```
+
+Open http://127.0.0.1:5000 and select `IDRiD-Multi-Lesion`. With MLflow installed, tracking is on by default. Use `--no-mlflow` to skip tracking. Without MLflow, ordinary local runs still work. Both commands accept `--mlflow-experiment` and `--mlflow-tracking-uri`. For a remote server, use the same URI for both commands and open that server's UI instead. Only use a trusted destination: plots include retinal image previews and the training artifacts include a copy of the best checkpoint.
+
+Training logs settings, split counts, epoch loss, validation mean Dice, per-class Dice/IoU/approximate AUPRC, best epoch and held-out test scores. Download the checkpoint from `run/best_model.pt` in Artifacts. Each separate evaluation creates a new run. Filter by `tags.source_run` to compare thresholds for the same training folder. Colab also uses a separate run for its first test evaluation; its default MLflow store is temporary, independent of Drive backups.
+
 ### Common training options
 
 Set the number of epochs:

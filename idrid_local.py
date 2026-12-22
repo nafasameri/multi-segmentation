@@ -2,7 +2,7 @@
 """Train and run five-class IDRiD lesion and optic-disc segmentation locally.
 
 Install dependencies with:
-    python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm matplotlib
+    python -m pip install torch segmentation-models-pytorch==0.3.4 Pillow numpy tqdm matplotlib mlflow
 
 Examples:
     python idrid_local.py download
@@ -23,6 +23,7 @@ import sys
 import urllib.request
 import zipfile
 from collections import OrderedDict
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,37 @@ URL = "https://zenodo.org/records/17219542/files/A.%20Segmentation.zip?download=
 EXPECTED_MD5 = "bdf5cd10b8b14d62e1178dda245cff60"
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+
+def _mlflow_metrics(metrics: dict[str, dict[str, float]], prefix: str = "") -> dict[str, float]:
+    """Flatten per-class metrics into MLflow's scalar metric format."""
+    return {
+        f"{prefix}{lesion}_{name}": value
+        for lesion, values in metrics.items()
+        for name, value in values.items()
+        if np.isfinite(value)
+    }
+
+
+@contextmanager
+def _tracking(args, run_name, tags, params):
+    if args.no_mlflow:
+        yield None
+        return
+    try:
+        import mlflow
+    except ModuleNotFoundError as exc:
+        if exc.name != "mlflow" or args.mlflow_tracking_uri:
+            raise RuntimeError("Install MLflow with python -m pip install mlflow") from exc
+        print("MLflow not installed; saving local outputs only.")
+        yield None
+        return
+    if args.mlflow_tracking_uri:
+        mlflow.set_tracking_uri(args.mlflow_tracking_uri)
+    mlflow.set_experiment(args.mlflow_experiment)
+    with mlflow.start_run(run_name=run_name, tags=tags):
+        mlflow.log_params(params)
+        yield mlflow
 
 
 def md5_file(path: Path) -> str:
@@ -514,7 +546,8 @@ def train(args: argparse.Namespace) -> None:
         "created_at": datetime.now(timezone.utc).isoformat(),
         "status": "running",
         "classes": list(CLASSES),
-        "arguments": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items() if key != "func"},
+        "arguments": {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()
+                      if key not in ("func", "mlflow_tracking_uri")},
         "dataset": {
             "train_images": len(training_records),
             "validation_images": len(validation_records),
@@ -534,10 +567,20 @@ def train(args: argparse.Namespace) -> None:
     _write_json(run_dir / "run_metadata.json", metadata)
     _update_run_index(output_dir)
     print(f"Training run: {run_dir}")
+    tags = {"stage": "train", "dataset": "IDRiD", "model": "Unet-resnet34", "source_run": run_id}
+    params = {**metadata["arguments"], **metadata["dataset"], "device": str(device)}
     try:
-        _train_epochs(args, model, optimizer, loader, device, validation_records, test_records, run_dir, metadata)
+        with _tracking(args, run_id, tags, params) as mlflow:
+            if mlflow:
+                metadata["mlflow_run_id"] = mlflow.active_run().info.run_id
+            _train_epochs(args, model, optimizer, loader, device, validation_records, test_records,
+                          run_dir, metadata, mlflow)
+            if mlflow:
+                _write_json(run_dir / "run_metadata.json", metadata)
+                mlflow.log_artifacts(str(run_dir), artifact_path="run")
     except BaseException as exc:
-        metadata["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
+        if metadata["status"] != "completed":
+            metadata["status"] = "interrupted" if isinstance(exc, KeyboardInterrupt) else "failed"
         raise
     finally:
         _write_json(run_dir / "run_metadata.json", metadata)
@@ -547,7 +590,7 @@ def train(args: argparse.Namespace) -> None:
 def _train_epochs(
     args: argparse.Namespace, model: nn.Module, optimizer: torch.optim.Optimizer,
     loader: DataLoader, device: torch.device, validation_records: list, test_records: list,
-    run_dir: Path, metadata: dict[str, Any],
+    run_dir: Path, metadata: dict[str, Any], mlflow=None,
 ) -> None:
     checkpoint_path = run_dir / "best_model.pt"
     history: list[dict[str, Any]] = []
@@ -599,6 +642,15 @@ def _train_epochs(
             )
         _write_json(run_dir / "history.json", history)
         _append_metrics(run_dir / "training_metrics.csv", epoch, row["train_loss"], mean_dice, validation)
+        if mlflow:
+            mlflow.log_metrics(
+                {
+                    "train_loss": row["train_loss"],
+                    "val_mean_dice": mean_dice,
+                    **_mlflow_metrics(validation, "val_"),
+                },
+                step=epoch,
+            )
         metadata["epochs_recorded"] = epoch
         _write_json(run_dir / "run_metadata.json", metadata)
         training_charts(run_dir / "plots", history, CLASSES)
@@ -615,6 +667,15 @@ def _train_epochs(
         run_dir / "plots" / "test",
     )
     _write_json(run_dir / "test_metrics.json", test_results)
+    if mlflow:
+        mlflow.log_metrics(
+            {
+                "best_epoch": checkpoint["epoch"],
+                "best_val_mean_dice": best_score,
+                **_mlflow_metrics(test_results, "test_"),
+            },
+            step=checkpoint["epoch"],
+        )
     metadata.update(
         {
             "status": "completed",
@@ -671,18 +732,30 @@ def evaluate_command(args: argparse.Namespace) -> None:
     model, checkpoint = load_checkpoint(checkpoint_path, device)
     destination = args.output_dir / "evaluations" / checkpoint_path.resolve().parent.name
     target = destination / f"threshold-{args.threshold}-{uuid4().hex[:8]}.json"
-    result = evaluate(
-        model,
-        test_records,
-        device,
-        int(checkpoint["patch_size"]),
-        int(checkpoint["stride"]),
-        args.batch_size,
-        args.threshold,
-        target.with_suffix("") / "plots",
-    )
-    destination.mkdir(parents=True, exist_ok=True)
-    _write_json(target, result)
+    source = checkpoint_path.resolve().parent.name
+    tags = {"stage": "evaluate", "dataset": "IDRiD", "source_run": source}
+    params = {"checkpoint": str(checkpoint_path), "best_epoch": checkpoint.get("epoch"),
+              "patch_size": checkpoint["patch_size"], "stride": checkpoint["stride"],
+              "batch_size": args.batch_size, "threshold": args.threshold, "device": str(device),
+              "test_images": len(test_records)}
+    with _tracking(args, f"evaluate-{source}", tags, params) as mlflow:
+        result = evaluate(
+            model,
+            test_records,
+            device,
+            int(checkpoint["patch_size"]),
+            int(checkpoint["stride"]),
+            args.batch_size,
+            args.threshold,
+            target.with_suffix("") / "plots",
+        )
+        destination.mkdir(parents=True, exist_ok=True)
+        _write_json(target, result)
+        if mlflow:
+            mlflow.log_metrics(_mlflow_metrics(result, "test_"))
+            mlflow.log_artifact(str(target), artifact_path="evaluation")
+            if target.with_suffix("").is_dir():
+                mlflow.log_artifacts(str(target.with_suffix("")), artifact_path="evaluation")
     print(json.dumps(result, indent=2))
     print(f"Metrics saved to: {target}")
 
@@ -723,6 +796,11 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate_parser.add_argument("--threshold", type=float, default=0.5)
     evaluate_parser.add_argument("--device", default="auto")
     evaluate_parser.set_defaults(func=evaluate_command)
+
+    for subparser in (train_parser, evaluate_parser):
+        subparser.add_argument("--no-mlflow", action="store_true", help="Disable optional MLflow tracking.")
+        subparser.add_argument("--mlflow-experiment", default="IDRiD-Multi-Lesion")
+        subparser.add_argument("--mlflow-tracking-uri", help="MLflow server URL or local file URI.")
 
     predict_parser = subparsers.add_parser("predict", help="Predict lesion masks for one fundus image.")
     predict_parser.add_argument("image", type=Path)
