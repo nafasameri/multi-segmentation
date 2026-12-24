@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "run_id": "20261222-230423-ep-30-a9904094",
+  "run_name": "ep-30",
+  "epochs_recorded": 30,
+  "created_at": "2026-12-22T23:04:23.639734+00:00",
+  "status": "running",
+  "classes": [
+    "MA",
+    "HE",
+    "EX",
+    "SE",
+    "OD"
+  ],
+  "arguments": {
+    "command": "train",
+    "data_dir": "idrid_data",
+    "output_dir": "idrid_outputs",
+    "epochs": 30,
+    "run_name": "ep-30",
+    "patch_size": 512,
+    "stride": 384,
+    "patches_per_image": 32,
+    "batch_size": 4,
+    "workers": 0,
+    "learning_rate": 0.0001,
+    "validation_fraction": 0.2,
+    "threshold": 0.5,
+    "seed": 42,
+    "device": "auto",
+    "no_pretrained": false,
+    "no_mlflow": false,
+    "mlflow_experiment": "IDRiD-Multi-Lesion"
+  },
+  "dataset": {
+    "train_images": 43,
+    "validation_images": 11,
+    "test_images": 27,
+    "validation_fraction": 0.2,
+    "seed": 42
+  },
+  "artifacts": {
+    "plots": "plots/",
+    "checkpoint": "best_model.pt",
+    "history": "history.json",
+    "metrics": "training_metrics.csv",
+    "test_metrics": "test_metrics.json",
+    "metadata": "run_metadata.json"
+  },
+  "mlflow_run_id": "a15ed3a2da244ccc948706562be3e4fe",
+  "best_epoch": 21,
+  "best_validation_mean_dice": 0.612562486236448
+}
