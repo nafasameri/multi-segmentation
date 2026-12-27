@@ -215,7 +215,9 @@ def read_record(record: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
                 raise ValueError(f"Mask dimensions do not match image: {mask_path}")
             mask = (mask > 0).astype(np.uint8)
         channel_masks.append(mask)
-    return image, np.stack(channel_masks, axis=-1)
+    return image, np.stack(channel_masks, axis=-1), np.asarray(
+        [record["masks"][name] is not None for name in CLASSES], dtype=bool
+    )
 
 
 def normalize_patch(image: np.ndarray) -> torch.Tensor:
@@ -238,12 +240,17 @@ class PatchDataset(Dataset):
         self.patch_size = patch_size
         self.patches_per_image = patches_per_image
         self.cache_images = cache_images
+        self.class_weights = np.asarray(
+            [1.0 / max(1, sum(record["masks"][name] is not None for record in records)) for name in CLASSES],
+            dtype=np.float64,
+        )
+        self.class_weights /= self.class_weights.sum()
         self.cache: OrderedDict[int, tuple[np.ndarray, np.ndarray]] = OrderedDict()
 
     def __len__(self) -> int:
         return len(self.records) * self.patches_per_image
 
-    def _get_record(self, index: int) -> tuple[np.ndarray, np.ndarray]:
+    def _get_record(self, index: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         if index in self.cache:
             self.cache.move_to_end(index)
             return self.cache[index]
@@ -255,7 +262,7 @@ class PatchDataset(Dataset):
 
     def __getitem__(self, item: int) -> tuple[torch.Tensor, torch.Tensor]:
         record_index = item % len(self.records)
-        image, mask = self._get_record(record_index)
+        image, mask, _ = self._get_record(record_index)
         patch = self.patch_size
         height, width = image.shape[:2]
         if height < patch or width < patch:
@@ -266,7 +273,9 @@ class PatchDataset(Dataset):
 
         if random.random() < 0.5 and mask.any():
             available = [i for i in range(len(CLASSES)) if mask[..., i].any()]
-            channel = random.choice(available)
+            available_weights = self.class_weights[available]
+            available_weights /= available_weights.sum()
+            channel = int(np.random.choice(available, p=available_weights))
             row_counts = mask[..., channel].sum(axis=1)
             row = int(np.searchsorted(np.cumsum(row_counts), random.randrange(int(row_counts.sum())) + 1))
             columns = np.flatnonzero(mask[row, :, channel])
@@ -314,13 +323,24 @@ def make_model(pretrained: bool) -> nn.Module:
 
 
 def loss_fn(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    bce = F.binary_cross_entropy_with_logits(logits, target)
+    # Normalize each class independently so frequent/background-heavy classes do not
+    # suppress gradients for sparse lesions such as SE and MA.
+    bce = F.binary_cross_entropy_with_logits(logits, target, reduction="none")
+    positive = target.sum(dim=(0, 2, 3))
+    negative = target.numel() / target.shape[1] - positive
+    positive_weight = (negative / positive.clamp_min(1)).sqrt().clamp(1, 12)
+    weights = torch.where(target > 0.5, positive_weight[None, :, None, None], 1.0)
+    bce = (bce * weights).mean()
     probabilities = logits.sigmoid()
     dimensions = (0, 2, 3)
-    dice = (2 * (probabilities * target).sum(dimensions) + 1) / (
-        probabilities.sum(dimensions) + target.sum(dimensions) + 1
+    dice = (2 * (probabilities * target).sum((2, 3)) + 1) / (
+        probabilities.sum((2, 3)) + target.sum((2, 3)) + 1
     )
-    return bce + (1 - dice.mean())
+    valid = (positive > 0).to(target.dtype)
+    class_weights = 1.0 / torch.sqrt(positive + 1.0)
+    class_weights = class_weights * valid
+    class_weights = class_weights / class_weights.mean()
+    return bce + (1 - (dice.mean(dim=0) * class_weights).sum() / class_weights.sum().clamp_min(1e-6))
 
 
 def positions(length: int, patch: int, stride: int) -> list[int]:
@@ -369,8 +389,13 @@ class Metrics:
         self.fp = np.zeros(len(CLASSES), dtype=np.int64)
         self.fn = np.zeros(len(CLASSES), dtype=np.int64)
 
-    def update(self, probabilities: np.ndarray, mask: np.ndarray, threshold: float) -> None:
+    def update(
+        self, probabilities: np.ndarray, mask: np.ndarray, threshold: float,
+        valid_classes: np.ndarray | None = None,
+    ) -> None:
         for channel in range(len(CLASSES)):
+            if valid_classes is not None and not valid_classes[channel]:
+                continue
             truth = mask[..., channel].astype(bool)
             scores = probabilities[channel]
             predicted = scores >= threshold
@@ -419,9 +444,9 @@ def evaluate(
 ) -> dict[str, dict[str, float]]:
     metrics = Metrics()
     for record in tqdm(records, desc="Evaluating"):
-        image, mask = read_record(record)
+        image, mask, valid_classes = read_record(record)
         probabilities = predict_image(model, image, device, patch, stride, batch_size)
-        metrics.update(probabilities, mask, threshold)
+        metrics.update(probabilities, mask, threshold, valid_classes)
         if charts is not None and record is records[0]:
             prediction_chart(charts, image, probabilities, CLASSES, threshold, mask)
     results = metrics.result()
@@ -595,6 +620,9 @@ def _train_epochs(
     checkpoint_path = run_dir / "best_model.pt"
     history: list[dict[str, Any]] = []
     best_score = -1.0
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer, mode="max", factor=0.5, patience=5, threshold=0.002, min_lr=1e-6
+    )
 
     for epoch in range(1, args.epochs + 1):
         model.train()
@@ -618,7 +646,11 @@ def _train_epochs(
             run_dir / "plots" / "validation",
             "Validation",
         )
-        mean_dice = float(np.nanmean([validation[c]["dice"] for c in CLASSES]))
+        class_dice = np.asarray([validation[c]["dice"] for c in CLASSES], dtype=np.float64)
+        mean_dice = float(np.nanmean(class_dice))
+        # Harmonic mean prevents a collapsed class from being hidden by stronger ones.
+        score = float(len(class_dice) / np.sum(1.0 / np.clip(class_dice, 1e-3, 1.0)))
+        scheduler.step(score)
         row = {
             "epoch": epoch,
             "train_loss": total_loss / len(loader.dataset),
@@ -626,14 +658,16 @@ def _train_epochs(
         }
         history.append(row)
         print(f"Epoch {epoch}: loss={row['train_loss']:.4f}, validation mean Dice={mean_dice:.4f}")
-        if np.isfinite(mean_dice) and mean_dice > best_score:
-            best_score = mean_dice
-            metadata.update(best_epoch=epoch, best_validation_mean_dice=best_score)
+        if np.isfinite(score) and score > best_score:
+            best_score = score
+            metadata.update(best_epoch=epoch, best_validation_mean_dice=mean_dice,
+                            best_validation_harmonic_dice=best_score)
             torch.save(
                 {
                     "model": model.state_dict(),
                     "epoch": epoch,
                     "validation": validation,
+                    "validation_harmonic_dice": score,
                     "classes": CLASSES,
                     "patch_size": args.patch_size,
                     "stride": args.stride,
