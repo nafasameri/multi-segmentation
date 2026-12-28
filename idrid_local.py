@@ -397,7 +397,11 @@ class Metrics:
             if valid_classes is not None and not valid_classes[channel]:
                 continue
             truth = mask[..., channel].astype(bool)
-            scores = probabilities[channel]
+            scores = np.asarray(probabilities[channel], dtype=np.float32)
+            # Keep histogram indices valid even if inference produced non-finite
+            # values (for example, from a corrupt or numerically unstable checkpoint).
+            scores = np.nan_to_num(scores, nan=0.0, posinf=1.0, neginf=0.0)
+            scores = np.clip(scores, 0.0, 1.0)
             predicted = scores >= threshold
             self.tp[channel] += np.count_nonzero(predicted & truth)
             self.fp[channel] += np.count_nonzero(predicted & ~truth)
